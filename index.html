@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智慧林业驾驶舱 - 巡护轨迹监控</title>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <style>
+        /* 强制地图占满屏幕 */
+        body, html { margin: 0; padding: 0; height: 100%; overflow: hidden; background-color: #000; }
+        #map { width: 100%; height: 100vh; z-index: 1; }
+        
+        /* 自定义UI层级 */
+        .ui-layer { z-index: 1000; position: absolute; pointer-events: none; }
+        .ui-interactive { pointer-events: auto; }
+        
+        /* 玻璃拟态效果 */
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.85); /* 稍微加深一点背景，提高对比度 */
+            backdrop-filter: blur(8px);
+            border: 1px solid rgba(56, 189, 248, 0.3);
+            box-shadow: 0 4px 30px rgba(0, 0, 0, 0.5);
+        }
+
+        /* 动画效果 */
+        .blink-dot { animation: blinker 1.5s linear infinite; }
+        @keyframes blinker { 50% { opacity: 0; } }
+    </style>
+</head>
+<body class="font-sans text-gray-100">
+
+    <div id="map"></div>
+
+    <div class="ui-layer top-0 left-0 w-full p-4 bg-gradient-to-b from-black/90 to-transparent">
+        <h1 class="text-2xl font-bold text-center text-cyan-400 tracking-widest drop-shadow-[0_0_10px_rgba(34,211,238,0.8)]">
+            🌲 智慧林业指挥调度驾驶舱
+        </h1>
+    </div>
+
+    <div class="ui-layer top-20 left-4 w-64">
+        <div class="glass-panel rounded-lg p-4 ui-interactive">
+            <h2 class="text-lg font-semibold text-cyan-300 mb-3 border-b border-cyan-800 pb-2">🕹️ 巡护回放控制</h2>
+            <div class="space-y-3">
+                <div class="flex justify-between items-center text-sm text-gray-400">
+                    <span>当前状态：</span>
+                    <span id="status-text" class="text-yellow-400 font-mono">待命</span>
+                </div>
+                <div class="flex gap-2">
+                    <button id="btn-start" class="flex-1 bg-cyan-700 hover:bg-cyan-600 text-white py-1 px-2 rounded transition text-sm shadow-[0_0_10px_rgba(8,145,178,0.5)]">
+                        ▶ 开始
+                    </button>
+                    <button id="btn-pause" class="flex-1 bg-gray-700 hover:bg-gray-600 text-white py-1 px-2 rounded transition text-sm">
+                        ⏸ 暂停
+                    </button>
+                    <button id="btn-reset" class="flex-1 bg-red-900/80 hover:bg-red-800 text-white py-1 px-2 rounded transition text-sm">
+                        ⏹ 重置
+                    </button>
+                </div>
+                <div class="w-full bg-gray-700 rounded-full h-1.5 mt-2">
+                    <div id="progress-bar" class="bg-cyan-400 h-1.5 rounded-full" style="width: 0%"></div>
+                </div>
+            </div>
+        </div>
+        
+        <div class="glass-panel rounded-lg p-3 mt-4 ui-interactive text-xs">
+            <div class="flex items-center gap-2 mb-2">
+                <div class="w-8 h-0 border-t-2 border-dashed border-yellow-500"></div>
+                <span class="text-yellow-500">预设巡护路线 (Plan)</span>
+            </div>
+            <div class="flex items-center gap-2">
+                <div class="w-8 h-1 bg-cyan-400 shadow-[0_0_5px_cyan]"></div>
+                <span class="text-cyan-400">实时巡护轨迹 (Actual)</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="ui-layer bottom-8 right-4 w-72">
+        <div class="glass-panel rounded-lg p-5 ui-interactive">
+            <h3 class="text-md font-bold text-cyan-300 mb-4 flex items-center">
+                <span class="w-2 h-2 bg-red-500 rounded-full mr-2 blink-dot"></span>
+                实时监控数据 (HUD)
+            </h3>
+            <div class="grid grid-cols-2 gap-4 text-sm">
+                <div class="bg-black/40 p-2 rounded border-l-2 border-cyan-600">
+                    <div class="text-gray-400 text-xs">当前经度</div>
+                    <div id="hud-lon" class="font-mono text-white text-lg">--</div>
+                </div>
+                <div class="bg-black/40 p-2 rounded border-l-2 border-cyan-600">
+                    <div class="text-gray-400 text-xs">当前纬度</div>
+                    <div id="hud-lat" class="font-mono text-white text-lg">--</div>
+                </div>
+                <div class="bg-black/40 p-2 rounded border-l-2 border-yellow-500">
+                    <div class="text-gray-400 text-xs">行进速度</div>
+                    <div class="font-mono text-yellow-400 text-lg"><span id="hud-speed">0</span> <span class="text-xs">km/h</span></div>
+                </div>
+                <div class="bg-black/40 p-2 rounded border-l-2 border-green-500">
+                    <div class="text-gray-400 text-xs">任务完成度</div>
+                    <div class="font-mono text-green-400 text-lg"><span id="hud-completion">0</span><span class="text-xs">%</span></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+    <script>
+        // --- 1. 数据模拟 (模拟秦岭某区域) ---
+        function generatePath(startLat, startLng, points) {
+            let path = [];
+            let lat = startLat;
+            let lng = startLng;
+            let latBias = 0;
+            let lngBias = 0;
+
+            for (let i = 0; i < points; i++) {
+                path.push([lat, lng]);
+                if (i % 50 === 0) {
+                    latBias = (Math.random() - 0.5) * 0.0002;
+                    lngBias = (Math.random() - 0.5) * 0.0002;
+                }
+                lat += (Math.random() - 0.5) * 0.00005 + latBias; 
+                lng += (Math.random() - 0.5) * 0.00005 + lngBias;
+            }
+            return path;
+        }
+
+        const startPoint = [33.95, 107.80];
+        // 慢速设置：2000个点
+        const totalPoints = 2000; 
+        
+        const planPath = generatePath(startPoint[0], startPoint[1], totalPoints);
+        const actualPath = planPath.map(pt => [
+            pt[0] + (Math.random() - 0.5) * 0.0001,
+            pt[1] + (Math.random() - 0.5) * 0.0001
+        ]);
+
+        // --- 2. 地图初始化 ---
+        // 确保此时 L 已经加载，不会报错
+        const map = L.map('map', {
+            zoomControl: false, 
+            attributionControl: false
+        }).setView(startPoint, 15);
+
+        // 使用深色底图
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+            maxZoom: 20,
+            subdomains: 'abcd'
+        }).addTo(map);
+
+        // --- 3. 绘制路径 ---
+        const planPolyline = L.polyline(planPath, {
+            color: '#eab308', 
+            weight: 3,
+            opacity: 0.5,
+            dashArray: '5, 10'
+        }).addTo(map);
+
+        // 实时绘制的轨迹线
+        const realTimePolyline = L.polyline([], {
+            color: '#22d3ee',
+            weight: 4,
+            opacity: 1
+        }).addTo(map);
+
+        map.fitBounds(planPolyline.getBounds(), { padding: [50, 50] });
+
+        // --- 4. 图标 ---
+        const rangerIcon = L.divIcon({
+            className: 'custom-div-icon',
+            html: `<div style="background-color:#22d3ee; width:12px; height:12px; border-radius:50%; box-shadow:0 0 10px #22d3ee; border:2px solid white;"></div>`,
+            iconSize: [12, 12],
+            iconAnchor: [6, 6]
+        });
+
+        const rangerMarker = L.marker(actualPath[0], {icon: rangerIcon}).addTo(map);
+        
+        const pulseIcon = L.divIcon({
+            className: 'pulse-icon',
+            html: `<div style="width:40px; height:40px; background:rgba(34,211,238,0.3); border-radius:50%; animation: ping 1s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>`,
+            iconSize: [40, 40],
+            iconAnchor: [20, 20]
+        });
+        const pulseMarker = L.marker(actualPath[0], {icon: pulseIcon}).addTo(map);
+
+        // --- 5. 播放逻辑 ---
+        let isPlaying = false;
+        let currentIndex = 0;
+        let animationFrameId = null;
+
+        const btnStart = document.getElementById('btn-start');
+        const btnPause = document.getElementById('btn-pause');
+        const btnReset = document.getElementById('btn-reset');
+        const statusText = document.getElementById('status-text');
+        const progressBar = document.getElementById('progress-bar');
+        
+        const hudLon = document.getElementById('hud-lon');
+        const hudLat = document.getElementById('hud-lat');
+        const hudSpeed = document.getElementById('hud-speed');
+        const hudCompletion = document.getElementById('hud-completion');
+
+        function updateHUD(lat, lng, index, total) {
+            hudLat.innerText = lat.toFixed(5);
+            hudLon.innerText = lng.toFixed(5);
+            
+            // 速度模拟
+            const randomSpeed = isPlaying ? (4 + Math.random() * 1.5 - 0.5).toFixed(1) : 0;
+            hudSpeed.innerText = randomSpeed;
+
+            const percent = ((index / total) * 100).toFixed(1);
+            hudCompletion.innerText = percent;
+            progressBar.style.width = `${percent}%`;
+        }
+
+        function animate() {
+            if (!isPlaying) return;
+
+            if (currentIndex < actualPath.length - 1) {
+                currentIndex++;
+                
+                const coord = actualPath[currentIndex];
+                rangerMarker.setLatLng(coord);
+                pulseMarker.setLatLng(coord);
+                realTimePolyline.addLatLng(coord);
+                
+                if (currentIndex % 50 === 0) {
+                    map.panTo(coord);
+                }
+
+                updateHUD(coord[0], coord[1], currentIndex, actualPath.length);
+
+                // 控制速度：20毫秒间隔
+                setTimeout(() => {
+                    animationFrameId = requestAnimationFrame(animate);
+                }, 20); 
+            } else {
+                isPlaying = false;
+                statusText.innerText = "巡护结束";
+                statusText.className = "text-green-400 font-mono";
+                btnStart.disabled = false;
+            }
+        }
+
+        // --- 事件绑定 ---
+        btnStart.onclick = () => {
+            if (!isPlaying) {
+                isPlaying = true;
+                statusText.innerText = "实时监控中...";
+                statusText.className = "text-cyan-400 font-mono blink-dot";
+                animate();
+            }
+        };
+
+        btnPause.onclick = () => {
+            isPlaying = false;
+            statusText.innerText = "已暂停";
+            statusText.className = "text-yellow-400 font-mono";
+        };
+
+        btnReset.onclick = () => {
+            isPlaying = false;
+            cancelAnimationFrame(animationFrameId);
+            currentIndex = 0;
+            const start = actualPath[0];
+            rangerMarker.setLatLng(start);
+            pulseMarker.setLatLng(start);
+            realTimePolyline.setLatLngs([]);
+            updateHUD(start[0], start[1], 0, actualPath.length);
+            statusText.innerText = "系统重置";
+            statusText.className = "text-gray-400 font-mono";
+            map.setView(start, 15);
+        };
+
+        // 初始化
+        updateHUD(startPoint[0], startPoint[1], 0, actualPath.length);
+        
+        // 动态添加 Ping 动画样式
+        const styleSheet = document.createElement("style");
+        styleSheet.innerText = `
+            @keyframes ping {
+                75%, 100% { transform: scale(2); opacity: 0; }
+            }
+        `;
+        document.head.appendChild(styleSheet);
+    </script>
+</body>
+</html>
